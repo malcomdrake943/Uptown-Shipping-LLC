@@ -86,6 +86,87 @@ class FeeCalculatorService
     }
 
     /**
+     * Calculate combined fees across multiple cart items.
+     *
+     * @param  array<int, array<string, mixed>>  $items
+     */
+    public function calculateCart(array $items): array
+    {
+        if (empty($items)) {
+            throw new \RuntimeException('At least one item is required.');
+        }
+
+        $requiresManualQuote = false;
+        $productSubtotal     = 0.0;
+        $totalTierFee        = 0.0;
+        $totalSizeFee        = 0.0;
+        $calculatedItems     = [];
+
+        foreach ($items as $item) {
+            $price    = (float) $item['estimated_product_price'];
+            $sizeTier = (string) $item['size_tier'];
+            $qty      = (int) ($item['quantity'] ?? 1);
+
+            $calc = $this->calculate($price, $sizeTier, $qty);
+            $lineSubtotal = round($price * $qty, 2);
+            $productSubtotal += $lineSubtotal;
+
+            if ($calc['requires_manual_quote']) {
+                $requiresManualQuote = true;
+                $calculatedItems[] = [
+                    'requires_manual_quote' => true,
+                    'product_subtotal'      => $lineSubtotal,
+                    'tier_fee'              => 0.0,
+                    'size_fee'              => 0.0,
+                    'line_total'            => $lineSubtotal,
+                ];
+            } else {
+                $totalTierFee += $calc['tier_fee'];
+                $totalSizeFee += $calc['size_fee'];
+                $calculatedItems[] = [
+                    'requires_manual_quote' => false,
+                    'product_subtotal'      => $lineSubtotal,
+                    'tier_fee'              => $calc['tier_fee'],
+                    'size_fee'              => $calc['size_fee'],
+                    'line_total'            => $calc['total_charged'],
+                ];
+            }
+        }
+
+        $productSubtotal = round($productSubtotal, 2);
+
+        if ($requiresManualQuote) {
+            return [
+                'requires_manual_quote' => true,
+                'product_subtotal'      => $productSubtotal,
+                'tier_fee'              => 0.0,
+                'size_fee'              => 0.0,
+                'total_fee'             => 0.0,
+                'total_charged'         => 0.0,
+                'items'                 => $calculatedItems,
+                'breakdown'             => [
+                    'message' => 'One or more items require a manual quote from our team.',
+                ],
+            ];
+        }
+
+        $totalTierFee = round($totalTierFee, 2);
+        $totalSizeFee = round($totalSizeFee, 2);
+        $totalFee     = round($totalTierFee + $totalSizeFee, 2);
+        $totalCharged = round($productSubtotal + $totalFee, 2);
+
+        return [
+            'requires_manual_quote' => false,
+            'product_subtotal'      => $productSubtotal,
+            'tier_fee'              => $totalTierFee,
+            'size_fee'              => $totalSizeFee,
+            'total_fee'             => $totalFee,
+            'total_charged'         => $totalCharged,
+            'items'                 => $calculatedItems,
+        ];
+    }
+
+    /**
      * Return a JS-safe array of size fee rules for client-side fee preview.
      */
     public static function sizeFeeRulesForJs(): array

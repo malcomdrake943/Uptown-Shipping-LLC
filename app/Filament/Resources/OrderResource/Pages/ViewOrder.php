@@ -31,13 +31,56 @@ class ViewOrder extends ViewRecord
                 Components\TextEntry::make('customer_phone'),
             ])->columns(3),
 
-            Components\Section::make('Product')->schema([
-                Components\TextEntry::make('product_url')->url(fn ($state) => $state)->openUrlInNewTab()->columnSpan(2),
-                Components\TextEntry::make('product_name'),
-                Components\TextEntry::make('source_platform')->badge(),
-                Components\TextEntry::make('size_tier'),
-                Components\TextEntry::make('quantity'),
-            ])->columns(3),
+            Components\Section::make('Cart Items')
+                ->visible(fn ($record) => $record->items->isNotEmpty())
+                ->schema([
+                    Components\RepeatableEntry::make('items')
+                        ->schema([
+                            Components\TextEntry::make('platform_name')
+                                ->label('Store')
+                                ->default(fn ($record) => $record->displayStoreName())
+                                ->badge(),
+                            Components\TextEntry::make('product_name')
+                                ->label('Product')
+                                ->default('Product Item'),
+                            Components\TextEntry::make('product_url')
+                                ->label('Product URL')
+                                ->url(fn ($state) => $state)
+                                ->openUrlInNewTab()
+                                ->columnSpan(2),
+                            Components\TextEntry::make('quantity'),
+                            Components\TextEntry::make('size_tier')->badge(),
+                            Components\TextEntry::make('estimated_product_price')
+                                ->label('Unit Price')
+                                ->formatStateUsing(fn ($state) => $state !== null ? '$' . number_format((float) $state, 2) : '-'),
+                            Components\TextEntry::make('service_fee')
+                                ->label('Service Fee')
+                                ->formatStateUsing(fn ($state) => $state !== null ? '$' . number_format((float) $state, 2) : '-'),
+                            Components\TextEntry::make('size_handling_fee')
+                                ->label('Handling Fee')
+                                ->formatStateUsing(fn ($state) => $state !== null ? '$' . number_format((float) $state, 2) : '-'),
+                            Components\TextEntry::make('line_total')
+                                ->label('Item Total')
+                                ->weight('bold')
+                                ->formatStateUsing(fn ($state) => $state !== null ? '$' . number_format((float) $state, 2) : '-'),
+                            Components\TextEntry::make('item_notes')
+                                ->label('Item Notes')
+                                ->visible(fn ($state) => filled($state))
+                                ->columnSpan(2),
+                        ])
+                        ->columns(4)
+                        ->columnSpanFull(),
+                ]),
+
+            Components\Section::make('Product')
+                ->visible(fn ($record) => $record->items->isEmpty())
+                ->schema([
+                    Components\TextEntry::make('product_url')->url(fn ($state) => $state)->openUrlInNewTab()->columnSpan(2),
+                    Components\TextEntry::make('product_name'),
+                    Components\TextEntry::make('source_platform')->badge(),
+                    Components\TextEntry::make('size_tier'),
+                    Components\TextEntry::make('quantity'),
+                ])->columns(3),
 
             Components\Section::make('Pricing')->schema([
                 Components\TextEntry::make('estimated_product_price')

@@ -17,6 +17,13 @@
             <div class="inline-block bg-brand-50 border border-brand-200 rounded-xl px-5 py-2 mb-4">
                 <p class="text-brand-700 font-bold text-lg">{{ $order->order_number }}</p>
             </div>
+            @if($order->items->count() > 1)
+                <div class="mb-3">
+                    <span class="inline-block bg-brand-100 text-brand-800 text-xs font-semibold px-3 py-1 rounded-full">
+                        {{ $order->items->count() }} items across {{ $order->storeNamesSummary() }}
+                    </span>
+                </div>
+            @endif
             @if($isMomo)
                 <div class="bg-amber-50 border border-amber-200 text-amber-900 rounded-2xl p-4 mb-5 text-left text-xs leading-relaxed space-y-2">
                     <p class="font-bold text-sm text-amber-950 flex items-center gap-2">
@@ -59,7 +66,7 @@
     </div>
 </div>
 
-@if($order)
+@if($order && $order->id)
     <iframe src="{{ route('order.receipt.download', $order->id) }}" style="display:none;"></iframe>
 @endif
 

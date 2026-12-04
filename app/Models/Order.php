@@ -74,7 +74,61 @@ class Order extends Model
         return $this->hasMany(Payment::class);
     }
 
+    public function items(): HasMany
+    {
+        return $this->hasMany(OrderItem::class);
+    }
+
     // ─── Helpers ────────────────────────────────────────────────────────────────
+
+    public function productSubtotal(): float
+    {
+        $items = $this->relationLoaded('items') ? $this->items : $this->items()->get();
+
+        if ($items->isNotEmpty()) {
+            return round((float) $items->sum(fn (OrderItem $item) => $item->subtotal()), 2);
+        }
+
+        return round((float) $this->estimated_product_price * (int) $this->quantity, 2);
+    }
+
+    public function itemsSummary(): string
+    {
+        $items = $this->relationLoaded('items') ? $this->items : $this->items()->get();
+
+        if ($items->isEmpty()) {
+            return (string) ($this->product_name ?? $this->product_url);
+        }
+
+        $first = $items->first();
+        $firstLabel = $first->product_name ?: $first->product_url;
+
+        if ($items->count() === 1) {
+            return (string) $firstLabel;
+        }
+
+        $extra = $items->count() - 1;
+        return "{$firstLabel} (+{$extra} more " . ($extra === 1 ? 'item' : 'items') . ')';
+    }
+
+    public function storeNamesSummary(): string
+    {
+        $items = $this->relationLoaded('items') ? $this->items : $this->items()->with('platform')->get();
+
+        if ($items->isNotEmpty()) {
+            $names = $items
+                ->map(fn (OrderItem $item) => $item->displayStoreName())
+                ->filter()
+                ->unique()
+                ->values();
+
+            if ($names->isNotEmpty()) {
+                return $names->implode(', ');
+            }
+        }
+
+        return $this->platform?->name ?? ucfirst($this->source_platform ?? 'Other');
+    }
 
     /**
      * Generate a unique human-readable order number like PP-1042.

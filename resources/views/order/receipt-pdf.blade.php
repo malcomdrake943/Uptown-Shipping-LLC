@@ -93,6 +93,38 @@
 
     <div class="section">
         <h2>Order Summary</h2>
+        @if($order->items->isNotEmpty())
+        <table>
+            <thead>
+                <tr>
+                    <th>Store</th>
+                    <th>Item Description</th>
+                    <th>Size</th>
+                    <th>Qty</th>
+                    <th>Unit Price</th>
+                    <th style="text-align: right;">Subtotal</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach($order->items as $item)
+                <tr>
+                    <td>{{ $item->displayStoreName() }}</td>
+                    <td>
+                        {{ $item->product_name ?: 'Product from ' . $item->displayStoreName() }}<br>
+                        <small>{{ $item->product_url }}</small>
+                        @if($item->item_notes)
+                            <br><small><em>Note: {{ $item->item_notes }}</em></small>
+                        @endif
+                    </td>
+                    <td style="text-transform: capitalize;">{{ $item->size_tier }}</td>
+                    <td>{{ $item->quantity }}</td>
+                    <td>${{ number_format($item->estimated_product_price, 2) }}</td>
+                    <td style="text-align: right;">${{ number_format($item->subtotal(), 2) }}</td>
+                </tr>
+                @endforeach
+            </tbody>
+        </table>
+        @else
         <table>
             <thead>
                 <tr>
@@ -109,6 +141,7 @@
                 </tr>
             </tbody>
         </table>
+        @endif
     </div>
 
     <div class="section">
@@ -116,8 +149,8 @@
         <table>
             <tbody>
                 <tr>
-                    <td>Subtotal (Price &times; Qty)</td>
-                    <td style="text-align: right;">${{ number_format($order->estimated_product_price * $order->quantity, 2) }}</td>
+                    <td>Subtotal (Products)</td>
+                    <td style="text-align: right;">${{ number_format($order->productSubtotal(), 2) }}</td>
                 </tr>
                 <tr>
                     <td>Service Fee</td>

@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Jobs\FetchProductJob;
 use App\Models\Order;
+use App\Models\OrderItem;
 use App\Models\Payment;
 use App\Models\Platform;
 use App\Models\Setting;
@@ -14,6 +15,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Stripe\Checkout\Session;
@@ -57,40 +59,12 @@ class OrderController extends Controller
 
     public function processPayment(Request $request): JsonResponse
     {
-        $data = $request->validate([
-            'platform_id'            => 'required|exists:platforms,id',
-            'payment_method_id'      => 'nullable|string',
-            'card_number'            => 'required_without:payment_method_id|string',
-            'card_expiry_month'      => 'required_without:payment_method_id|numeric',
-            'card_expiry_year'       => 'required_without:payment_method_id|numeric',
-            'card_cvc'               => 'required_without:payment_method_id|string',
-            'product_url'            => 'required|url|max:2048',
-            'product_name'           => 'nullable|string|max:500',
-            'product_image_url'      => 'nullable|url|max:2048',
-            'estimated_product_price'=> 'required|numeric|min:0.01',
-            'size_tier'              => 'required|in:small,medium,large,oversized',
-            'shipping_method'        => 'nullable|string',
-            'product_weight'         => 'nullable|numeric|min:0.01|max:9999',
-            'quantity'               => 'required|integer|min:1|max:100',
-            'customer_name'          => 'required|string|max:200',
-            'customer_email'         => 'required|email|max:200',
-            'customer_phone'         => 'required|string|max:50',
-            'shipping_address'       => 'required|array',
-            'shipping_address.line1' => 'required|string|max:255',
-            'shipping_address.line2' => 'nullable|string|max:255',
-            'shipping_address.city'  => 'required|string|max:100',
-            'shipping_address.state' => 'nullable|string|max:100',
-            'shipping_address.postal_code' => 'required|string|max:20',
-            'shipping_address.country'     => 'required|string|max:100',
-            'customer_notes'         => 'nullable|string|max:1000',
-        ]);
+        $data  = $this->validateOrderRequest($request, includeCardRules: true);
+        $items = $this->normalizeOrderItems($data);
+        $data['items'] = $items;
 
         try {
-            $feeBreakdown = $this->feeCalculator->calculate(
-                (float) $data['estimated_product_price'],
-                $data['size_tier'],
-                (int) $data['quantity']
-            );
+            $feeBreakdown = $this->feeCalculator->calculateCart($items);
         } catch (\RuntimeException $e) {
             return response()->json(['error' => $e->getMessage()], 422);
         }
@@ -214,7 +188,7 @@ class OrderController extends Controller
     {
         $sizeFeeRules = FeeCalculatorService::sizeFeeRulesForJs();
         $feeRules     = FeeCalculatorService::feeRulesForJs();
-        $platforms    = Platform::where('is_active', true)->get();
+        $platforms    = Platform::where('is_active', true)->orderBy('id')->get();
         $supportPhone = Setting::get('mobile_money_phone')
             ?? Setting::get('support_phone')
             ?? config('app.support_phone', '+1 (555) 123-4567');
@@ -227,35 +201,12 @@ class OrderController extends Controller
 
     public function processMobileMoney(Request $request): JsonResponse
     {
-        $data = $request->validate([
-            'platform_id'            => 'required|exists:platforms,id',
-            'product_url'            => 'required|url|max:2048',
-            'product_name'           => 'nullable|string|max:500',
-            'product_image_url'      => 'nullable|url|max:2048',
-            'estimated_product_price'=> 'required|numeric|min:0.01',
-            'size_tier'              => 'required|in:small,medium,large,oversized',
-            'shipping_method'        => 'nullable|string',
-            'product_weight'         => 'nullable|numeric|min:0.01|max:9999',
-            'quantity'               => 'required|integer|min:1|max:100',
-            'customer_name'          => 'required|string|max:200',
-            'customer_email'         => 'required|email|max:200',
-            'customer_phone'         => 'required|string|max:50',
-            'shipping_address'       => 'required|array',
-            'shipping_address.line1' => 'required|string|max:255',
-            'shipping_address.line2' => 'nullable|string|max:255',
-            'shipping_address.city'  => 'required|string|max:100',
-            'shipping_address.state' => 'nullable|string|max:100',
-            'shipping_address.postal_code' => 'required|string|max:20',
-            'shipping_address.country'     => 'required|string|max:100',
-            'customer_notes'         => 'nullable|string|max:1000',
-        ]);
+        $data  = $this->validateOrderRequest($request);
+        $items = $this->normalizeOrderItems($data);
+        $data['items'] = $items;
 
         try {
-            $feeBreakdown = $this->feeCalculator->calculate(
-                (float) $data['estimated_product_price'],
-                $data['size_tier'],
-                (int) $data['quantity']
-            );
+            $feeBreakdown = $this->feeCalculator->calculateCart($items);
         } catch (\RuntimeException $e) {
             return response()->json(['error' => $e->getMessage()], 422);
         }
@@ -330,6 +281,21 @@ class OrderController extends Controller
 
     public function calculateFees(Request $request): JsonResponse
     {
+        if ($request->has('items')) {
+            $data = $request->validate([
+                'items'                           => 'required|array|min:1|max:50',
+                'items.*.estimated_product_price' => 'required|numeric|min:0.01|max:99999',
+                'items.*.size_tier'               => 'required|in:small,medium,large,oversized',
+                'items.*.quantity'                => 'required|integer|min:1|max:100',
+            ]);
+
+            try {
+                return response()->json($this->feeCalculator->calculateCart($data['items']));
+            } catch (\RuntimeException $e) {
+                return response()->json(['error' => $e->getMessage()], 422);
+            }
+        }
+
         $data = $request->validate([
             'estimated_price' => 'required|numeric|min:0.01|max:99999',
             'size_tier'       => 'required|in:small,medium,large,oversized',
@@ -353,36 +319,13 @@ class OrderController extends Controller
 
     public function createSession(Request $request): JsonResponse
     {
-        $data = $request->validate([
-            'platform_id'            => 'required|exists:platforms,id',
-            'product_url'            => 'required|url|max:2048',
-            'product_name'           => 'nullable|string|max:500',
-            'product_image_url'      => 'nullable|url|max:2048',
-            'estimated_product_price'=> 'required|numeric|min:0.01',
-            'size_tier'              => 'required|in:small,medium,large,oversized',
-            'shipping_method'        => 'nullable|string',
-            'product_weight'         => 'nullable|numeric|min:0.01|max:9999',
-            'quantity'               => 'required|integer|min:1|max:100',
-            'customer_name'          => 'required|string|max:200',
-            'customer_email'         => 'required|email|max:200',
-            'customer_phone'         => 'required|string|max:50',
-            'shipping_address'       => 'required|array',
-            'shipping_address.line1' => 'required|string|max:255',
-            'shipping_address.line2' => 'nullable|string|max:255',
-            'shipping_address.city'  => 'required|string|max:100',
-            'shipping_address.state' => 'nullable|string|max:100',
-            'shipping_address.postal_code' => 'required|string|max:20',
-            'shipping_address.country'     => 'required|string|max:100',
-            'customer_notes'         => 'nullable|string|max:1000',
-        ]);
+        $data  = $this->validateOrderRequest($request);
+        $items = $this->normalizeOrderItems($data);
+        $data['items'] = $items;
 
         // Re-verify fees server-side
         try {
-            $feeBreakdown = $this->feeCalculator->calculate(
-                (float) $data['estimated_product_price'],
-                $data['size_tier'],
-                (int) $data['quantity']
-            );
+            $feeBreakdown = $this->feeCalculator->calculateCart($items);
         } catch (\RuntimeException $e) {
             return response()->json(['error' => $e->getMessage()], 422);
         }
@@ -401,6 +344,10 @@ class OrderController extends Controller
 
         // ── Normal path: create Stripe Checkout Session ──────────────────────────
         $totalCents = (int) round($feeBreakdown['total_charged'] * 100);
+        $firstItem  = $items[0];
+        $lineItemName = count($items) === 1
+            ? (($firstItem['product_name'] ?? 'Product Purchase') . " (×{$firstItem['quantity']})")
+            : ('Cart Order (' . count($items) . ' items)');
 
         $checkoutSession = Session::create([
             'payment_method_types' => ['card'],
@@ -409,9 +356,9 @@ class OrderController extends Controller
                     'currency'     => 'usd',
                     'unit_amount'  => $totalCents,
                     'product_data' => [
-                        'name'        => ($data['product_name'] ?? 'Product Purchase') . " (×{$data['quantity']})",
+                        'name'        => $lineItemName,
                         'description' => "UpTown Services forwarding service – Order includes product price + service fees",
-                        'images'      => array_filter([$data['product_image_url'] ?? null]),
+                        'images'      => array_values(array_filter([$firstItem['product_image_url'] ?? null])),
                     ],
                 ],
                 'quantity' => 1, // total already includes quantity
@@ -421,8 +368,8 @@ class OrderController extends Controller
             'cancel_url'  => route('order.cancel'),
             'customer_email' => $data['customer_email'],
             'metadata'   => [
-                'order_data'   => json_encode($data),
-                'fee_breakdown'=> json_encode($feeBreakdown),
+                'customer_email' => $data['customer_email'],
+                'items_count'    => (string) count($items),
             ],
         ]);
 
@@ -517,7 +464,8 @@ class OrderController extends Controller
     public function success(Request $request): \Illuminate\View\View
     {
         $sessionId = $request->query('session_id');
-        $order     = Order::where('stripe_session_id', $sessionId)
+        $order     = Order::with('items.platform')
+            ->where('stripe_session_id', $sessionId)
             ->orWhere('stripe_payment_intent_id', $sessionId)
             ->first();
 
@@ -536,11 +484,78 @@ class OrderController extends Controller
 
     public function downloadReceipt(Order $order)
     {
+        $order->load('items.platform');
         $pdf = \Barryvdh\DomPDF\Facade\Pdf::loadView('order.receipt-pdf', compact('order'));
         return $pdf->download('receipt-' . $order->order_number . '.pdf');
     }
 
-    // ── Helper: create order from data ───────────────────────────────────────────
+    // ── Helpers: request validation & order creation ────────────────────────────
+
+    private function validateOrderRequest(Request $request, bool $includeCardRules = false): array
+    {
+        $rules = [
+            'items'                           => 'nullable|array|min:1|max:50',
+            'items.*.platform_id'             => 'required|exists:platforms,id',
+            'items.*.product_url'             => 'required|url|max:2048',
+            'items.*.product_name'            => 'nullable|string|max:500',
+            'items.*.product_image_url'       => 'nullable|url|max:2048',
+            'items.*.estimated_product_price' => 'required|numeric|min:0.01|max:99999',
+            'items.*.size_tier'               => 'required|in:small,medium,large,oversized',
+            'items.*.quantity'                => 'required|integer|min:1|max:100',
+            'items.*.item_notes'              => 'nullable|string|max:500',
+
+            // Legacy single-item fallback rules
+            'platform_id'                     => 'required_without:items|nullable|exists:platforms,id',
+            'product_url'                     => 'required_without:items|nullable|url|max:2048',
+            'product_name'                    => 'nullable|string|max:500',
+            'product_image_url'               => 'nullable|url|max:2048',
+            'estimated_product_price'         => 'required_without:items|nullable|numeric|min:0.01|max:99999',
+            'size_tier'                       => 'required_without:items|nullable|in:small,medium,large,oversized',
+            'quantity'                        => 'required_without:items|nullable|integer|min:1|max:100',
+
+            'shipping_method'                 => 'nullable|string',
+            'product_weight'                  => 'nullable|numeric|min:0.01|max:9999',
+            'customer_name'                   => 'required|string|max:200',
+            'customer_email'                  => 'required|email|max:200',
+            'customer_phone'                  => 'required|string|max:50',
+            'shipping_address'                => 'required|array',
+            'shipping_address.line1'          => 'required|string|max:255',
+            'shipping_address.line2'          => 'nullable|string|max:255',
+            'shipping_address.city'           => 'required|string|max:100',
+            'shipping_address.state'          => 'nullable|string|max:100',
+            'shipping_address.postal_code'    => 'required|string|max:20',
+            'shipping_address.country'        => 'required|string|max:100',
+            'customer_notes'                  => 'nullable|string|max:1000',
+        ];
+
+        if ($includeCardRules) {
+            $rules['payment_method_id'] = 'nullable|string';
+            $rules['card_number']       = 'required_without:payment_method_id|string';
+            $rules['card_expiry_month'] = 'required_without:payment_method_id|numeric';
+            $rules['card_expiry_year']  = 'required_without:payment_method_id|numeric';
+            $rules['card_cvc']          = 'required_without:payment_method_id|string';
+        }
+
+        return $request->validate($rules);
+    }
+
+    private function normalizeOrderItems(array $data): array
+    {
+        if (! empty($data['items']) && is_array($data['items'])) {
+            return array_values($data['items']);
+        }
+
+        return [[
+            'platform_id'             => $data['platform_id'] ?? null,
+            'product_url'             => $data['product_url'],
+            'product_name'            => $data['product_name'] ?? null,
+            'product_image_url'       => $data['product_image_url'] ?? null,
+            'estimated_product_price' => $data['estimated_product_price'],
+            'size_tier'               => $data['size_tier'],
+            'quantity'                => $data['quantity'],
+            'item_notes'              => null,
+        ]];
+    }
 
     private function createOrder(
         array  $data,
@@ -549,38 +564,85 @@ class OrderController extends Controller
         ?string $stripeSessionId    = null,
         ?string $stripePaymentIntent = null,
     ): Order {
-        $order = Order::create([
-            'platform_id'              => $data['platform_id'] ?? null,
-            'order_number'             => Order::generateOrderNumber(),
-            'product_url'              => $data['product_url'],
-            'product_name'             => $data['product_name'] ?? null,
-            'product_image_url'        => $data['product_image_url'] ?? null,
-            'source_platform'          => Order::detectPlatform($data['product_url']),
-            'quantity'                 => $data['quantity'],
-            'size_tier'                => $data['size_tier'],
-            'shipping_method'          => $data['shipping_method'] ?? 'standard_air',
-            'product_weight'           => isset($data['product_weight']) && $data['product_weight'] !== '' ? $data['product_weight'] : null,
-            'estimated_product_price'  => $data['estimated_product_price'],
-            'service_fee'              => $feeBreakdown['tier_fee'],
-            'size_handling_fee'        => $feeBreakdown['size_fee'],
-            'total_charged'            => $feeBreakdown['total_charged'],
-            'customer_name'            => $data['customer_name'],
-            'customer_email'           => $data['customer_email'],
-            'customer_phone'           => $data['customer_phone'],
-            'shipping_address'         => $data['shipping_address'],
-            'customer_notes'           => $data['customer_notes'] ?? null,
-            'status'                   => $status,
-            'stripe_session_id'        => $stripeSessionId,
-            'stripe_payment_intent_id' => $stripePaymentIntent,
-        ]);
+        return DB::transaction(function () use ($data, $feeBreakdown, $status, $stripeSessionId, $stripePaymentIntent): Order {
+            $items = $this->normalizeOrderItems($data);
+            $first = $items[0];
+            $itemCount = count($items);
+            $totalQuantity = (int) collect($items)->sum('quantity');
 
-        // Record initial status history
-        $order->statusHistory()->create([
-            'status'     => $status,
-            'note'       => 'Order created',
-            'changed_by' => null,
-        ]);
+            $sizeRank = ['small' => 1, 'medium' => 2, 'large' => 3, 'oversized' => 4];
+            $dominantSizeTier = collect($items)
+                ->sortByDesc(fn (array $item) => $sizeRank[$item['size_tier']] ?? 0)
+                ->first()['size_tier'] ?? $first['size_tier'];
 
-        return $order;
+            $platformIds = collect($items)->pluck('platform_id')->filter()->unique()->all();
+            $platformNames = Platform::whereIn('id', $platformIds)->pluck('name', 'id');
+
+            $productSubtotal = $feeBreakdown['product_subtotal']
+                ?? round((float) $first['estimated_product_price'] * (int) $first['quantity'], 2);
+
+            $summaryProductName = $itemCount === 1
+                ? ($first['product_name'] ?? null)
+                : (($first['product_name'] ?: 'Item 1') . ' (+' . ($itemCount - 1) . ' more)');
+
+            $order = Order::create([
+                'platform_id'              => $first['platform_id'] ?? null,
+                'order_number'             => Order::generateOrderNumber(),
+                'product_url'              => $first['product_url'],
+                'product_name'             => $summaryProductName,
+                'product_image_url'        => $first['product_image_url'] ?? null,
+                'source_platform'          => Order::detectPlatform($first['product_url']),
+                'quantity'                 => $totalQuantity,
+                'size_tier'                => $dominantSizeTier,
+                'shipping_method'          => $data['shipping_method'] ?? 'standard_air',
+                'product_weight'           => isset($data['product_weight']) && $data['product_weight'] !== '' ? $data['product_weight'] : null,
+                'estimated_product_price'  => $itemCount === 1 ? $first['estimated_product_price'] : $productSubtotal,
+                'service_fee'              => $feeBreakdown['tier_fee'],
+                'size_handling_fee'        => $feeBreakdown['size_fee'],
+                'total_charged'            => $feeBreakdown['total_charged'],
+                'customer_name'            => $data['customer_name'],
+                'customer_email'           => $data['customer_email'],
+                'customer_phone'           => $data['customer_phone'],
+                'shipping_address'         => $data['shipping_address'],
+                'customer_notes'           => $data['customer_notes'] ?? null,
+                'status'                   => $status,
+                'stripe_session_id'        => $stripeSessionId,
+                'stripe_payment_intent_id' => $stripePaymentIntent,
+            ]);
+
+            $calculatedItems = $feeBreakdown['items'] ?? [];
+            foreach ($items as $index => $item) {
+                $calcItem = $calculatedItems[$index] ?? null;
+                $lineTierFee = $calcItem['tier_fee'] ?? 0;
+                $lineSizeFee = $calcItem['size_fee'] ?? 0;
+                $lineTotal   = $calcItem['line_total']
+                    ?? round(((float) $item['estimated_product_price'] * (int) $item['quantity']) + $lineTierFee + $lineSizeFee, 2);
+
+                OrderItem::create([
+                    'order_id'                => $order->id,
+                    'platform_id'             => $item['platform_id'] ?? null,
+                    'platform_name'           => isset($item['platform_id']) ? ($platformNames[$item['platform_id']] ?? null) : null,
+                    'product_url'             => $item['product_url'],
+                    'product_name'            => $item['product_name'] ?? null,
+                    'product_image_url'       => $item['product_image_url'] ?? null,
+                    'source_platform'         => Order::detectPlatform($item['product_url']),
+                    'quantity'                => (int) $item['quantity'],
+                    'size_tier'               => $item['size_tier'],
+                    'estimated_product_price' => $item['estimated_product_price'],
+                    'service_fee'             => $lineTierFee,
+                    'size_handling_fee'       => $lineSizeFee,
+                    'line_total'              => $lineTotal,
+                    'item_notes'              => $item['item_notes'] ?? null,
+                ]);
+            }
+
+            $order->statusHistory()->create([
+                'status'     => $status,
+                'note'       => $itemCount > 1 ? "Order created ({$itemCount} items)" : 'Order created',
+                'changed_by' => null,
+            ]);
+
+            return $order->load('items.platform');
+        });
     }
 }

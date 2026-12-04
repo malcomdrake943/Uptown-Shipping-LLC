@@ -28,12 +28,18 @@ class OrderConfirmedNotification extends Notification implements ShouldQueue
             ['order' => $this->order->id]
         );
 
-        return (new MailMessage)
+        $mail = (new MailMessage)
             ->subject("Order Confirmed – {$this->order->order_number}")
             ->greeting("Hello {$this->order->customer_name}!")
             ->line("Your order **{$this->order->order_number}** has been confirmed and payment received.")
             ->line("We'll now review your order and purchase the item on your behalf.")
-            ->line("**Product:** " . ($this->order->product_name ?? $this->order->product_url))
+            ->line("**Product:** " . $this->order->itemsSummary());
+
+        if ($this->order->items()->count() > 1) {
+            $mail->line("**Stores:** " . $this->order->storeNamesSummary());
+        }
+
+        return $mail
             ->line("**Total Charged:** $" . number_format($this->order->total_charged, 2))
             ->action('Track Your Order', $trackingUrl)
             ->line("This tracking link is valid for 90 days. Keep it safe!")

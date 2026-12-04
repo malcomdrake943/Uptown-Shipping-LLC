@@ -47,19 +47,38 @@ class OrderResource extends Resource
                 Forms\Components\Select::make('size_tier')
                     ->options(['small' => 'Small', 'medium' => 'Medium', 'large' => 'Large', 'oversized' => 'Oversized'])
                     ->disabled(),
-                Forms\Components\Select::make('shipping_method')
+                Forms\Components\TextInput::make('shipping_method')
                     ->label('Shipping Method')
-                    ->options([
-                        'express_air'  => '⚡ Express Air (3–7 Days)',
-                        'standard_air' => '✈️ Standard Air (7–14 Days)',
-                        'sea_freight'  => '🚢 Sea Freight (4–8 Weeks)',
-                    ])
                     ->disabled(),
                 Forms\Components\TextInput::make('product_weight')
                     ->label('Package Weight (kg/lbs)')
                     ->suffix('kg')
                     ->disabled(),
             ])->columns(2),
+
+            Forms\Components\Section::make('Cart Items')
+                ->visible(fn (?Order $record) => $record !== null && $record->items()->exists())
+                ->schema([
+                    Forms\Components\Repeater::make('items')
+                        ->relationship('items')
+                        ->schema([
+                            Forms\Components\TextInput::make('platform_name')->label('Store')->disabled(),
+                            Forms\Components\TextInput::make('product_name')->label('Product')->disabled(),
+                            Forms\Components\TextInput::make('product_url')->label('Product URL')->url()->disabled()->columnSpan(2),
+                            Forms\Components\TextInput::make('quantity')->numeric()->disabled(),
+                            Forms\Components\TextInput::make('size_tier')->label('Size Tier')->disabled(),
+                            Forms\Components\TextInput::make('estimated_product_price')->label('Unit Price')->prefix('$')->disabled(),
+                            Forms\Components\TextInput::make('service_fee')->label('Service Fee')->prefix('$')->disabled(),
+                            Forms\Components\TextInput::make('size_handling_fee')->label('Handling Fee')->prefix('$')->disabled(),
+                            Forms\Components\TextInput::make('line_total')->label('Item Total')->prefix('$')->disabled(),
+                            Forms\Components\Textarea::make('item_notes')->label('Item Notes')->disabled()->columnSpan(2),
+                        ])
+                        ->columns(2)
+                        ->addable(false)
+                        ->deletable(false)
+                        ->reorderable(false)
+                        ->columnSpanFull(),
+                ]),
 
             Forms\Components\Section::make('Pricing')->schema([
                 Forms\Components\TextInput::make('estimated_product_price')->prefix('$')->disabled(),
@@ -123,23 +142,35 @@ class OrderResource extends Resource
                         'danger'  => ['cancelled', 'refunded'],
                     ]),
                 Tables\Columns\TextColumn::make('platform.name')
-                    ->label('Platform')
-                    ->sortable(),
+                    ->label('Stores')
+                    ->getStateUsing(fn (Order $record) => $record->storeNamesSummary())
+                    ->wrap(),
+                Tables\Columns\TextColumn::make('items_count')
+                    ->counts('items')
+                    ->label('Items')
+                    ->formatStateUsing(function ($state) {
+                        $count = max(1, (int) $state);
+                        return $count . ' ' . ($count === 1 ? 'item' : 'items');
+                    })
+                    ->badge()
+                    ->color('info'),
                 Tables\Columns\BadgeColumn::make('source_platform')
                     ->colors(['primary' => 'amazon', 'warning' => 'ebay', 'gray' => 'other']),
                 Tables\Columns\BadgeColumn::make('size_tier'),
                 Tables\Columns\TextColumn::make('shipping_method')
                     ->label('Shipping Speed')
-                    ->formatStateUsing(fn ($state) => match($state) {
-                        'express_air'  => '⚡ Express Air (3-7d)',
-                        'sea_freight'  => '🚢 Sea Freight (4-8w)',
-                        default        => '✈️ Standard Air (7-14d)',
+                    ->formatStateUsing(fn ($state) => match (strtolower(trim((string) $state))) {
+                        'express_air', 'express air'   => '⚡ Express Air (3-7d)',
+                        'sea_freight', 'sea freight'   => '🚢 Sea Freight (4-8w)',
+                        'standard_air', 'standard air' => '✈️ Standard Air (7-14d)',
+                        ''                             => '-',
+                        default                        => (string) $state,
                     })
                     ->badge()
-                    ->color(fn ($state) => match($state) {
-                        'express_air' => 'warning',
-                        'sea_freight' => 'info',
-                        default       => 'gray',
+                    ->color(fn ($state) => match (strtolower(trim((string) $state))) {
+                        'express_air', 'express air' => 'warning',
+                        'sea_freight', 'sea freight' => 'info',
+                        default                      => 'gray',
                     })
                     ->toggleable(),
                 Tables\Columns\TextColumn::make('product_weight')

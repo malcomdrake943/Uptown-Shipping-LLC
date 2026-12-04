@@ -29,28 +29,65 @@
         <!-- Product Info -->
         <div class="p-6 border-b border-gray-100">
             <h2 class="font-display font-bold text-gray-900 mb-3">Order Details</h2>
-            <div class="flex items-start gap-4">
-                @if($order->product_image_url)
-                <img src="{{ $order->product_image_url }}" alt="{{ $order->product_name }}"
-                     class="w-16 h-16 object-cover rounded-xl border border-gray-100 flex-shrink-0"
-                     onerror="this.style.display='none'">
-                @endif
-                <div class="flex-1 min-w-0">
-                    <p class="font-semibold text-gray-800">{{ $order->product_name ?? 'Product' }}</p>
+            @if($order->items->isNotEmpty())
+                <div class="space-y-3">
+                    @foreach($order->items as $item)
+                        <div class="flex items-start gap-4 p-3 rounded-2xl bg-gray-50/80 border border-gray-100">
+                            @if($item->product_image_url)
+                            <img src="{{ $item->product_image_url }}" alt="{{ $item->product_name }}"
+                                 class="w-14 h-14 object-cover rounded-xl border border-gray-100 flex-shrink-0"
+                                 onerror="this.style.display='none'">
+                            @endif
+                            <div class="flex-1 min-w-0">
+                                <div class="flex items-center gap-2 mb-1">
+                                    <span class="bg-brand-50 text-brand-700 border border-brand-200 text-[10px] font-bold px-2 py-0.5 rounded-full">{{ $item->displayStoreName() }}</span>
+                                </div>
+                                <p class="font-semibold text-gray-800 text-sm">{{ $item->product_name ?? 'Product' }}</p>
+                                @if(empty($isPublic))
+                                <a href="{{ $item->product_url }}" target="_blank" class="text-brand-600 text-xs hover:underline break-all">
+                                    {{ Str::limit($item->product_url, 60) }}
+                                </a>
+                                @endif
+                                <div class="flex flex-wrap gap-2 mt-2">
+                                    <span class="bg-white border border-gray-200 text-gray-600 text-xs px-2 py-0.5 rounded-full">Qty: {{ $item->quantity }}</span>
+                                    <span class="bg-white border border-gray-200 text-gray-600 text-xs px-2 py-0.5 rounded-full capitalize">{{ $item->size_tier }}</span>
+                                    @if(empty($isPublic))
+                                    <span class="bg-brand-50 text-brand-700 text-xs px-2 py-0.5 rounded-full font-semibold">${{ number_format($item->line_total, 2) }}</span>
+                                    @endif
+                                </div>
+                            </div>
+                        </div>
+                    @endforeach
                     @if(empty($isPublic))
-                    <a href="{{ $order->product_url }}" target="_blank" class="text-brand-600 text-xs hover:underline break-all">
-                        {{ Str::limit($order->product_url, 60) }}
-                    </a>
+                        <div class="text-right text-xs font-bold text-brand-700 pt-1">
+                            Total Charged: ${{ number_format($order->total_charged, 2) }}
+                        </div>
                     @endif
-                    <div class="flex flex-wrap gap-2 mt-2">
-                        <span class="bg-gray-100 text-gray-600 text-xs px-2 py-0.5 rounded-full">Qty: {{ $order->quantity }}</span>
-                        <span class="bg-gray-100 text-gray-600 text-xs px-2 py-0.5 rounded-full capitalize">{{ $order->size_tier }}</span>
+                </div>
+            @else
+                <div class="flex items-start gap-4">
+                    @if($order->product_image_url)
+                    <img src="{{ $order->product_image_url }}" alt="{{ $order->product_name }}"
+                         class="w-16 h-16 object-cover rounded-xl border border-gray-100 flex-shrink-0"
+                         onerror="this.style.display='none'">
+                    @endif
+                    <div class="flex-1 min-w-0">
+                        <p class="font-semibold text-gray-800">{{ $order->product_name ?? 'Product' }}</p>
                         @if(empty($isPublic))
-                        <span class="bg-brand-50 text-brand-700 text-xs px-2 py-0.5 rounded-full font-semibold">${{ number_format($order->total_charged, 2) }} paid</span>
+                        <a href="{{ $order->product_url }}" target="_blank" class="text-brand-600 text-xs hover:underline break-all">
+                            {{ Str::limit($order->product_url, 60) }}
+                        </a>
                         @endif
+                        <div class="flex flex-wrap gap-2 mt-2">
+                            <span class="bg-gray-100 text-gray-600 text-xs px-2 py-0.5 rounded-full">Qty: {{ $order->quantity }}</span>
+                            <span class="bg-gray-100 text-gray-600 text-xs px-2 py-0.5 rounded-full capitalize">{{ $order->size_tier }}</span>
+                            @if(empty($isPublic))
+                            <span class="bg-brand-50 text-brand-700 text-xs px-2 py-0.5 rounded-full font-semibold">${{ number_format($order->total_charged, 2) }} paid</span>
+                            @endif
+                        </div>
                     </div>
                 </div>
-            </div>
+            @endif
         </div>
 
         <!-- Tracking Number -->
