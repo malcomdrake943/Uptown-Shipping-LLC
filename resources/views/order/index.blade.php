@@ -1168,8 +1168,29 @@
 
                 // ── Fetch Product ──────────────────────────────────────────────────────
 
+                applyFetchResult(data) {
+                    this.fetchingProduct = false;
+                    this.productFetchResult = data;
+                    if (data && data.data) {
+                        if (data.data.name) this.productName = data.data.name;
+                        if (data.data.image_url) this.productImageUrl = data.data.image_url;
+                        if (data.data.price) this.estimatedPrice = data.data.price;
+                        this.recalculateFees();
+                    }
+                },
+
                 async fetchProduct() {
-                    if (!this.productUrl) return;
+                    if (this.fetchPollInterval) {
+                        clearInterval(this.fetchPollInterval);
+                        this.fetchPollInterval = null;
+                    }
+
+                    const rawUrl = (this.productUrl || '').trim();
+                    if (!rawUrl) return;
+
+                    const normalizedUrl = /^https?:\/\//i.test(rawUrl) ? rawUrl : 'https://' + rawUrl;
+                    this.productUrl = normalizedUrl;
+
                     this.fetchingProduct = true;
                     this.productFetchResult = null;
 
@@ -1178,13 +1199,31 @@
                             method: 'POST',
                             headers: {
                                 'Content-Type': 'application/json',
+                                'Accept': 'application/json',
                                 'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content,
                             },
-                            body: JSON.stringify({ url: this.productUrl }),
+                            body: JSON.stringify({ url: normalizedUrl }),
                         });
+
+                        if (!res.ok) {
+                            this.fetchingProduct = false;
+                            this.productFetchResult = { status: 'failed', data: null };
+                            return;
+                        }
+
                         const data = await res.json();
-                        this.fetchJobKey = data.job_key;
-                        this.pollFetchResult();
+                        if (data.status && data.status !== 'pending') {
+                            this.applyFetchResult(data);
+                            return;
+                        }
+
+                        if (data.job_key) {
+                            this.fetchJobKey = data.job_key;
+                            this.pollFetchResult();
+                        } else {
+                            this.fetchingProduct = false;
+                            this.productFetchResult = { status: 'failed', data: null };
+                        }
                     } catch {
                         this.fetchingProduct = false;
                         this.productFetchResult = { status: 'failed', data: null };
@@ -1197,22 +1236,19 @@
                     this.fetchPollInterval = setInterval(async () => {
                         attempts++;
                         try {
-                            const res = await fetch(`/order/fetch-product/${this.fetchJobKey}`);
+                            const res = await fetch(`{{ route("order.fetch-product") }}/${this.fetchJobKey}`, {
+                                headers: { 'Accept': 'application/json' },
+                            });
                             const data = await res.json();
                             if (data.status !== 'pending') {
                                 clearInterval(this.fetchPollInterval);
-                                this.fetchingProduct = false;
-                                this.productFetchResult = data;
-                                if (data.data) {
-                                    if (data.data.name) this.productName = data.data.name;
-                                    if (data.data.image_url) this.productImageUrl = data.data.image_url;
-                                    if (data.data.price) this.estimatedPrice = data.data.price;
-                                    this.recalculateFees();
-                                }
+                                this.fetchPollInterval = null;
+                                this.applyFetchResult(data);
                             }
                         } catch { }
                         if (attempts >= maxAttempts) {
                             clearInterval(this.fetchPollInterval);
+                            this.fetchPollInterval = null;
                             this.fetchingProduct = false;
                             this.productFetchResult = { status: 'failed', data: null };
                         }

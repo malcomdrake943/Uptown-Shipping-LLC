@@ -11,6 +11,7 @@ use App\Models\Setting;
 use App\Notifications\OrderConfirmedNotification;
 use App\Notifications\OrderNeedsManualQuoteNotification;
 use App\Services\FeeCalculatorService;
+use App\Services\ProductFetchService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -251,19 +252,39 @@ class OrderController extends Controller
         ]);
     }
 
-    // ── Step 1: Fetch product info (dispatch queued job) ────────────────────────
+    // ── Step 1: Fetch product info (runs synchronously; no queue worker needed) ─
 
-    public function fetchProduct(Request $request): JsonResponse
+    public function fetchProduct(Request $request, ProductFetchService $productFetchService): JsonResponse
     {
-        $request->validate(['url' => 'required|url|max:2048']);
+        $rawUrl = trim((string) $request->input('url', ''));
+        if ($rawUrl !== '' && ! str_starts_with($rawUrl, 'http://') && ! str_starts_with($rawUrl, 'https://')) {
+            $request->merge(['url' => 'https://' . $rawUrl]);
+        }
+
+        $data = $request->validate(['url' => 'required|url|max:2048']);
 
         $jobKey = Str::uuid()->toString();
-        $url    = $request->input('url');
+        $url    = $data['url'];
 
-        // Return immediately with a job key; frontend polls for result
-        FetchProductJob::dispatch($url, $jobKey);
+        try {
+            $result = $productFetchService->fetch($url);
+        } catch (\Throwable $e) {
+            Log::warning('Product fetch failed', ['url' => $url, 'error' => $e->getMessage()]);
+            $result = null;
+        }
 
-        return response()->json(['job_key' => $jobKey]);
+        $payload = [
+            'status' => $result ? 'done' : 'failed',
+            'data'   => $result,
+        ];
+
+        Cache::put("fetch_job_{$jobKey}", $payload, now()->addMinutes(10));
+
+        return response()->json([
+            'job_key' => $jobKey,
+            'status'  => $payload['status'],
+            'data'    => $payload['data'],
+        ]);
     }
 
     public function fetchProductResult(string $jobKey): JsonResponse
