@@ -236,4 +236,77 @@ class CartOrderTest extends TestCase
         $this->assertEquals('oversized', $order->size_tier);
         $this->assertCount(2, $order->items);
     }
+
+    public function test_cardnest_is_removed_and_order_page_offers_direct_stripe_and_mobile_money(): void
+    {
+        $this->assertFalse(class_exists(\App\Services\CardScanService::class));
+
+        $this->post('/order/scan/initiate')->assertStatus(404);
+
+        $response = $this->get(route('order.index'));
+        $response->assertStatus(200)
+            ->assertSee('Pay with Stripe')
+            ->assertSee('Mobile Money')
+            ->assertDontSee('cardnest', false)
+            ->assertDontSee('initiateCardScan', false)
+            ->assertDontSee('CryptoJS', false)
+            ->assertDontSee('Scan Card with Mobile', false);
+    }
+
+    public function test_multi_store_cart_order_via_stripe_checkout_session_mock_creates_order_and_returns_checkout_url(): void
+    {
+        config(['cashier.secret' => '']);
+
+        $payload = [
+            'shipping_method' => 'Standard Air',
+            'items' => [
+                [
+                    'platform_id'             => $this->amazon->id,
+                    'product_url'             => 'https://www.amazon.com/dp/B010',
+                    'product_name'            => 'Mechanical Keyboard',
+                    'estimated_product_price' => 100.00,
+                    'size_tier'               => 'medium',
+                    'quantity'                => 1,
+                ],
+                [
+                    'platform_id'             => $this->walmart->id,
+                    'product_url'             => 'https://www.walmart.com/ip/555',
+                    'product_name'            => 'USB Hub',
+                    'estimated_product_price' => 25.00,
+                    'size_tier'               => 'small',
+                    'quantity'                => 2,
+                ],
+            ],
+            'customer_name'  => 'Kojo Mensah',
+            'customer_email' => 'kojo@example.com',
+            'customer_phone' => '+233245550000',
+            'shipping_address' => [
+                'line1'       => '10 Ring Road',
+                'city'        => 'Accra',
+                'postal_code' => 'GA-555-6666',
+                'country'     => 'Ghana',
+            ],
+        ];
+
+        $response = $this->postJson(route('order.create-session'), $payload);
+
+        $response->assertStatus(200);
+        $checkoutUrl = (string) $response->json('checkout_url');
+        $this->assertStringContainsString('/order/success?session_id=pi_mock_', $checkoutUrl);
+
+        $order = Order::with('items')->where('customer_email', 'kojo@example.com')->first();
+        $this->assertNotNull($order);
+        $this->assertEquals('pending', $order->status);
+        $this->assertCount(2, $order->items);
+        // Item 1: 100 + 10 + 5 = 115; Item 2: 50 + 5 = 55 => 170.00
+        $this->assertEquals(170.00, (float) $order->total_charged);
+
+        $payment = Payment::where('order_id', $order->id)->first();
+        $this->assertNotNull($payment);
+        $this->assertEquals('succeeded', $payment->status);
+
+        $this->get($checkoutUrl)
+            ->assertStatus(200)
+            ->assertSee($order->order_number);
+    }
 }

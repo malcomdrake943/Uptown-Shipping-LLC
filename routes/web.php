@@ -37,9 +37,7 @@ Route::prefix('order')->name('order.')->group(function () {
     // Step 3: Create Stripe Checkout Session
     Route::post('/create-session', [OrderController::class, 'createSession'])->name('create-session');
 
-    // Card Scan & Custom Payment
-    Route::post('/scan/initiate', [OrderController::class, 'initiateCardScan'])->name('scan.initiate');
-    Route::get('/scan/status/{scanId}', [OrderController::class, 'getScanStatus'])->name('scan.status');
+    // Direct Payments (Stripe & Mobile Money)
     Route::post('/charge', [OrderController::class, 'processPayment'])->name('charge');
     Route::post('/mobile-money', [OrderController::class, 'processMobileMoney'])->name('mobile-money');
 
