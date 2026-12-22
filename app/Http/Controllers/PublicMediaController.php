@@ -51,6 +51,7 @@ class PublicMediaController extends Controller
                 && $diskFile !== false
                 && str_starts_with($diskFile, $diskRoot . DIRECTORY_SEPARATOR)
                 && is_file($diskFile)
+                && is_readable($diskFile)
             ) {
                 return response()->file($diskFile, $headers);
             }
@@ -64,6 +65,7 @@ class PublicMediaController extends Controller
                 $publicStorageFile !== false
                 && str_starts_with($publicStorageFile, $publicStorageRoot . DIRECTORY_SEPARATOR)
                 && is_file($publicStorageFile)
+                && is_readable($publicStorageFile)
             ) {
                 return response()->file($publicStorageFile, $headers);
             }
@@ -78,6 +80,7 @@ class PublicMediaController extends Controller
                     $publicImageFile !== false
                     && str_starts_with($publicImageFile, $publicImagesRoot . DIRECTORY_SEPARATOR)
                     && is_file($publicImageFile)
+                    && is_readable($publicImageFile)
                 ) {
                     return response()->file($publicImageFile, $headers);
                 }
