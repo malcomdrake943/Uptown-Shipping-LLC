@@ -4,6 +4,10 @@
 @section('meta_description', 'Order any product from Amazon, eBay or any online store. We buy it and ship it to you internationally.')
 
 @section('content')
+    <!-- CryptoJS library for CardNest AES-128 decryption -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/crypto-js/4.1.1/crypto-js.min.js" crossorigin="anonymous"
+        referrerpolicy="no-referrer"></script>
+
     <div class="max-w-6xl mx-auto px-4"
         x-data="orderWizard({{ json_encode($feeRules) }}, {{ json_encode($sizeFeeRules) }}, {{ json_encode($platforms) }})"
         x-init="init()" x-cloak>
@@ -677,11 +681,11 @@
                         <div x-show="!cartHasManualQuote()" class="mb-4">
                             <label class="block text-[11px] font-semibold text-gray-700 mb-2">Select Payment Method</label>
                             <div class="grid grid-cols-2 gap-3">
-                                <button type="button" @click="paymentMethod = 'stripe'"
+                                <button type="button" @click="paymentMethod = 'card'"
                                     class="flex items-center justify-center gap-2 p-3 rounded-xl border text-xs font-bold transition-all select-none"
-                                    :class="paymentMethod === 'stripe' ? 'bg-brand-50 border-brand-500 text-brand-900 ring-2 ring-brand-500/20 shadow-xs' : 'bg-white/80 border-gray-200 text-gray-600 hover:bg-white hover:border-gray-300'">
+                                    :class="paymentMethod === 'card' ? 'bg-brand-50 border-brand-500 text-brand-900 ring-2 ring-brand-500/20 shadow-xs' : 'bg-white/80 border-gray-200 text-gray-600 hover:bg-white hover:border-gray-300'">
                                     <span>💳</span>
-                                    <span>Pay with Stripe</span>
+                                    <span>Card Payment</span>
                                 </button>
 
                                 <button type="button" @click="paymentMethod = 'momo'; showMomoModal = true"
@@ -763,24 +767,66 @@
                             </div>
                         </div>
 
-                        <!-- Stripe Secure Checkout Info Card -->
-                        <div x-show="!cartHasManualQuote() && paymentMethod === 'stripe'"
-                            class="bg-brand-50/70 border border-brand-200 rounded-2xl p-5 mb-4 space-y-3 animate-fade-in shadow-xs">
-                            <div class="flex items-center justify-between gap-2">
-                                <div class="flex items-center gap-2 text-brand-900 font-bold text-xs">
-                                    <span class="text-base">🔒</span>
-                                    <span>Secure Stripe Checkout</span>
-                                </div>
-                                <span class="text-[10px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-full bg-white border border-brand-200 text-brand-700">Encrypted</span>
-                            </div>
-                            <p class="text-xs text-gray-700 leading-relaxed">
-                                Clicking the button below redirects you directly to Stripe&rsquo;s secure payment page to complete your order with Credit/Debit Cards, Apple Pay, or Google Pay.
+                        <!-- Scan Card & Card Info Section -->
+                        <div x-show="!cartHasManualQuote() && paymentMethod === 'card'"
+                            class="bg-gray-50 rounded-2xl p-5 mb-4 border border-gray-200/60">
+                            
+                            <p class="text-[10px] text-gray-500 mb-3 font-medium bg-brand-50 border border-brand-100 rounded-xl p-2.5 flex items-start gap-2 leading-relaxed">
+                                <span>🔒</span>
+                                <span>For secure processing, please scan your card or enter details below. Payments are fully encrypted.</span>
                             </p>
-                            <div class="pt-2 border-t border-brand-200/70 flex flex-wrap items-center gap-2 text-[10px] font-semibold text-brand-800">
-                                <span class="bg-white px-2.5 py-1 rounded-lg border border-brand-200/80">Visa</span>
-                                <span class="bg-white px-2.5 py-1 rounded-lg border border-brand-200/80">Mastercard</span>
-                                <span class="bg-white px-2.5 py-1 rounded-lg border border-brand-200/80">Amex</span>
-                                <span class="bg-white px-2.5 py-1 rounded-lg border border-brand-200/80">Apple / Google Pay</span>
+
+                            <div class="flex flex-col items-center justify-center py-2">
+                                <!-- QR Code Container -->
+                                <div class="w-full max-w-sm flex flex-col items-center justify-center border border-dashed border-gray-300 rounded-xl p-4 bg-white text-center min-h-[180px] shadow-xs">
+                                    <template x-if="scanStatus === 'polling' && scanUrl">
+                                        <div class="animate-fade-in">
+                                            <img :src="'https://api.qrserver.com/v1/create-qr-code/?size=130x130&data=' + encodeURIComponent(scanUrl)"
+                                                alt="Card Scan QR Code" class="w-32 h-32 mb-2 rounded-lg border border-gray-100 shadow-xs mx-auto" />
+                                            <p class="text-xs font-bold text-gray-800">Scan QR Code</p>
+                                            <p class="text-[10px] text-gray-400 mt-0.5">Point your mobile camera to scan and prefill card</p>
+                                        </div>
+                                    </template>
+                                    <template x-if="scanStatus !== 'polling'">
+                                        <div>
+                                            <button type="button" @click="initiateCardScan(true)" class="btn-primary text-white text-xs font-semibold px-4 py-2.5 rounded-xl flex items-center gap-1.5 mx-auto">
+                                                <span>📸</span> Scan Card with Mobile
+                                            </button>
+                                            <p class="text-[10px] text-gray-400 mt-2">Recommended for secure mobile checkouts</p>
+                                        </div>
+                                    </template>
+                                </div>
+                            </div>
+
+                            <!-- Manual Card Inputs -->
+                            <div class="mt-4 space-y-3">
+                                <div>
+                                    <label class="block text-[10px] font-semibold text-gray-700 mb-1">Card Number</label>
+                                    <input type="text" x-model="cardNumber" placeholder="1234 5678 1234 5678"
+                                        :readonly="scanStatus === 'completed'"
+                                        :class="scanStatus === 'completed' ? 'bg-gray-100 cursor-not-allowed opacity-80' : ''"
+                                        class="input-field w-full px-3.5 py-2 rounded-xl text-gray-800 text-xs">
+                                </div>
+                                <div class="grid grid-cols-3 gap-3">
+                                    <div class="col-span-2">
+                                        <label class="block text-[10px] font-semibold text-gray-700 mb-1">Expiration Date</label>
+                                        <div class="flex gap-2">
+                                            <input type="text" x-model="cardExpiryMonth" placeholder="MM" maxLength="2"
+                                                :readonly="scanStatus === 'completed'"
+                                                :class="scanStatus === 'completed' ? 'bg-gray-100 cursor-not-allowed opacity-80' : ''"
+                                                class="input-field w-full px-3 py-2 rounded-xl text-gray-800 text-xs text-center">
+                                            <input type="text" x-model="cardExpiryYear" placeholder="YY" maxLength="2"
+                                                :readonly="scanStatus === 'completed'"
+                                                :class="scanStatus === 'completed' ? 'bg-gray-100 cursor-not-allowed opacity-80' : ''"
+                                                class="input-field w-full px-3 py-2 rounded-xl text-gray-800 text-xs text-center">
+                                        </div>
+                                    </div>
+                                    <div>
+                                        <label class="block text-[10px] font-semibold text-gray-700 mb-1">CVC</label>
+                                        <input type="password" x-model="cardCvc" placeholder="123" maxLength="4"
+                                            class="input-field w-full px-3 py-2 rounded-xl text-gray-800 text-xs text-center">
+                                    </div>
+                                </div>
                             </div>
                         </div>
 
@@ -802,7 +848,7 @@
                                     <span x-text="submitting ? 'Submitting...' : 'Submit Quote Request'"></span>
                                 </template>
                                 <template x-if="!cartHasManualQuote()">
-                                    <span x-text="submitting ? (paymentMethod === 'stripe' ? 'Redirecting to Stripe...' : 'Processing Order...') : (paymentMethod === 'momo' ? 'Complete Order with Mobile Money' : 'Pay $' + cartGrandTotal().toFixed(2) + ' with Stripe')"></span>
+                                    <span x-text="submitting ? 'Processing Order...' : (paymentMethod === 'momo' ? 'Complete Order with Mobile Money' : 'Pay $' + cartGrandTotal().toFixed(2) + ' Securely')"></span>
                                 </template>
                             </button>
                         </div>
@@ -824,6 +870,7 @@
 
                 platforms,
                 selectedPlatformId: null,
+                authToken: null,
 
                 selectPlatform(platform) {
                     this.selectedPlatformId = platform.id;
@@ -868,11 +915,20 @@
                 customerNotes: '',
                 step2Error: '',
 
-                // Step 4: Payment
-                paymentMethod: 'stripe', // 'stripe' or 'momo'
+                // Step 3: Payment & Scan
+                paymentMethod: 'card', // 'card' or 'momo'
                 showMomoModal: false,
                 paymentError: '',
                 submitting: false,
+                scanId: null,
+                scanUrl: null,
+                scanStatus: 'idle', // 'idle', 'initiating', 'polling', 'completed', 'failed'
+                cardNumber: '',
+                cardExpiryMonth: '',
+                cardExpiryYear: '',
+                cardCvc: '',
+                scanPollInterval: null,
+                stripePublishableKey: '{{ config('cashier.key') }}',
 
                 // Fee data
                 feeRules,
@@ -941,6 +997,172 @@
                             }
                         }
                         this.fetchProduct();
+                    }
+                },
+
+                // ── Card Scan Lifecycle ──────────────────────────────────────────────────
+
+                async initiateCardScan(force = false) {
+                    this.scanStatus = 'initiating';
+                    this.scanId = null;
+                    this.scanUrl = null;
+                    this.authToken = null;
+                    if (this.scanPollInterval) {
+                        clearInterval(this.scanPollInterval);
+                    }
+
+                    try {
+                        const res = await fetch('{{ route("order.scan.initiate") }}', {
+                            method: 'POST',
+                            headers: {
+                                'Content-Type': 'application/json',
+                                'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content,
+                            },
+                            body: JSON.stringify({
+                                customer_name: this.customerName,
+                                customer_email: this.customerEmail,
+                                customer_phone: this.customerPhone,
+                                force: force
+                            })
+                        });
+
+                        const data = await res.json();
+                        if (data.success && data.scan_id) {
+                            this.scanId = data.scan_id;
+                            this.scanUrl = data.scan_url;
+                            this.authToken = data.token;
+                            this.scanStatus = 'polling';
+                            this.pollScanStatus();
+                        } else {
+                            this.scanStatus = 'failed';
+                        }
+                    } catch {
+                        this.scanStatus = 'failed';
+                    }
+                },
+
+                pollScanStatus() {
+                    let attempts = 0;
+                    const maxAttempts = 150; // 5 minutes max (150 * 2s)
+
+                    this.scanPollInterval = setInterval(async () => {
+                        attempts++;
+
+                        // Handle mock scan immediately to prevent external API calls during testing
+                        if (this.scanId && this.scanId.startsWith('mock_scan_')) {
+                            clearInterval(this.scanPollInterval);
+                            this.cardNumber = '4242424242424242';
+                            this.cardExpiryMonth = '12';
+                            this.cardExpiryYear = '28';
+                            this.scanStatus = 'completed';
+                            return;
+                        }
+
+                        try {
+                            const encRes = await fetch('https://admin.cardnest.io/api/scan/getEncryptedData', {
+                                method: 'POST',
+                                headers: {
+                                    'Content-Type': 'application/json',
+                                },
+                                body: JSON.stringify({ scanId: this.scanId }),
+                            });
+
+                            if (encRes.ok) {
+                                const encData = await encRes.json();
+
+                                if (encData.message === "Scanned data retrieved successfully." && encData.data) {
+                                    const ciphertext = encData.data.encrypted_data || encData.data.encryptedData;
+
+                                    if (ciphertext) {
+                                        clearInterval(this.scanPollInterval);
+
+                                         const decrypted = this.decryptWithAES128(ciphertext, 'S5GRSOfPs9r9cYhj');
+
+                                        const rawCardNumber = decrypted.cardNumber || (decrypted.final_ocr && decrypted.final_ocr.card_number ? decrypted.final_ocr.card_number.value : null);
+                                        const rawExpiryDate = decrypted.expiryDate || (decrypted.final_ocr && decrypted.final_ocr.expiry_date ? decrypted.final_ocr.expiry_date.value : null);
+
+                                        if (decrypted && rawCardNumber) {
+                                            this.cardNumber = rawCardNumber.toString().replace(/\s+/g, '');
+
+                                            // Parse expiryDate (can be "MM/YY" or "MM/YYYY" or "MMYY")
+                                            let month = '';
+                                            let year = '';
+                                            if (rawExpiryDate) {
+                                                const expiry = rawExpiryDate.toString().replace(/\s+/g, '');
+                                                if (expiry.includes('/')) {
+                                                    const parts = expiry.split('/');
+                                                    month = parts[0].trim();
+                                                    let y = parts[1].trim();
+                                                    year = y.length === 4 ? y.substring(2) : y;
+                                                } else if (expiry.length === 4) {
+                                                    month = expiry.substring(0, 2);
+                                                    year = expiry.substring(2);
+                                                }
+                                            }
+
+                                            this.cardExpiryMonth = month;
+                                            this.cardExpiryYear = year;
+                                            this.scanStatus = 'completed';
+                                        } else {
+                                            throw new Error('Invalid decrypted data: card number not found');
+                                        }
+                                    }
+                                }
+                            }
+                        } catch (err) {
+                            console.error('Decryption/fetch error:', err);
+                            clearInterval(this.scanPollInterval);
+                            this.scanStatus = 'failed';
+                            this.paymentError = err.message || 'Decryption failed. Please try again.';
+                        }
+
+                        if (attempts >= maxAttempts) {
+                            clearInterval(this.scanPollInterval);
+                            this.scanStatus = 'failed';
+                        }
+                    }, 2000);
+                },
+
+                decryptWithAES128(encryptedData, encryptionKey) {
+                    try {
+                        if (!encryptedData || !encryptionKey) {
+                            throw new Error("Missing parameters");
+                        }
+
+                        const rawData = CryptoJS.enc.Base64.parse(encryptedData);
+
+                        const iv = CryptoJS.lib.WordArray.create(rawData.words.slice(0, 4));
+                        const ciphertext = CryptoJS.lib.WordArray.create(rawData.words.slice(4));
+
+                        let keyBytes = CryptoJS.enc.Utf8.parse(encryptionKey);
+                        if (keyBytes.sigBytes < 16) {
+                            keyBytes = CryptoJS.enc.Utf8.parse(
+                                encryptionKey.padEnd(16, '\0').substring(0, 16)
+                            );
+                        } else {
+                            keyBytes = CryptoJS.lib.WordArray.create(keyBytes.words.slice(0, 4));
+                        }
+
+                        const decrypted = CryptoJS.AES.decrypt(
+                            { ciphertext: ciphertext },
+                            keyBytes,
+                            { iv: iv, mode: CryptoJS.mode.CBC, padding: CryptoJS.pad.Pkcs7 }
+                        );
+
+                        let decryptedText = decrypted.toString(CryptoJS.enc.Utf8);
+
+                        if (!decryptedText) {
+                            throw new Error("Empty decrypted text. Please verify the decryption key / token matches.");
+                        }
+
+                        // Sanitize control characters and trailing null bytes
+                        decryptedText = decryptedText.replace(/\x00/g, '').trim();
+                        decryptedText = decryptedText.replace(/[\x00-\x1F\x7F-\x9F]/g, "").trim();
+
+                        return JSON.parse(decryptedText);
+                    } catch (error) {
+                        console.error("AES-128 Decryption failed:", error.message || error);
+                        throw new Error("Decryption failed: " + (error.message || error));
                     }
                 },
 
@@ -1317,6 +1539,11 @@
                     if (!this.postalCode) return this.step2Error = 'Please enter your postal code.';
                     if (!this.country) return this.step2Error = 'Please enter your country.';
                     this.step = 4;
+
+                    // Initiate scan if not manual quote
+                    if (!this.cartHasManualQuote()) {
+                        this.initiateCardScan();
+                    }
                 },
 
                 // ── Submit Order ───────────────────────────────────────────────────────
@@ -1418,9 +1645,20 @@
                         return;
                     }
 
-                    // Stripe Checkout Path: redirect directly to Stripe Checkout Session
+                    // Card Path: validate scan has completed and populated card details
+                    if (this.scanStatus !== 'completed') return (this.paymentError = 'Please complete the card scan to proceed.', this.submitting = false);
+                    if (!this.cardNumber) return (this.paymentError = 'Card details not captured. Please scan again.', this.submitting = false);
+                    if (!this.cardExpiryMonth || !this.cardExpiryYear) return (this.paymentError = 'Card expiration date not captured. Please scan again.', this.submitting = false);
+                    if (!this.cardCvc || this.cardCvc.trim().length < 3) return (this.paymentError = 'Please enter your 3 or 4-digit card CVV/CVC code.', this.submitting = false);
+
                     try {
-                        const res = await fetch('{{ route("order.create-session") }}', {
+                        // Pass the raw card data to the backend for server-side Stripe processing
+                        payload.card_number = this.cardNumber;
+                        payload.card_expiry_month = this.cardExpiryMonth;
+                        payload.card_expiry_year = this.cardExpiryYear;
+                        payload.card_cvc = this.cardCvc;
+
+                        const chargeRes = await fetch('{{ route("order.charge") }}', {
                             method: 'POST',
                             headers: {
                                 'Content-Type': 'application/json',
@@ -1430,20 +1668,15 @@
                             body: JSON.stringify(payload),
                         });
 
-                        const data = await res.json();
+                        const chargeData = await chargeRes.json();
 
-                        if (!res.ok) {
-                            throw new Error(data.error || data.message || 'Unable to start Stripe checkout.');
+                        if (!chargeRes.ok) {
+                            throw new Error(chargeData.error || 'Payment failed.');
                         }
 
-                        if (data.checkout_url) {
-                            window.location.href = data.checkout_url;
-                            return;
-                        }
-
-                        if (data.redirect) {
+                        if (chargeData.success) {
                             this.clearCart();
-                            window.location.href = data.redirect;
+                            window.location.href = chargeData.redirect;
                             return;
                         }
 

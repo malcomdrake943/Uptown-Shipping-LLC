@@ -26,9 +26,34 @@ use Stripe\Webhook;
 class OrderController extends Controller
 {
     public function __construct(
-        private readonly FeeCalculatorService $feeCalculator
+        private readonly FeeCalculatorService $feeCalculator,
+        private readonly \App\Services\CardScanService $cardScanService
     ) {
         Stripe::setApiKey(config('cashier.secret'));
+    }
+
+    // ── Card Scan Integration ──────────────────────────────────────────────────
+
+    public function initiateCardScan(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'customer_name'  => 'required|string|max:200',
+            'customer_email' => 'required|email|max:200',
+            'customer_phone' => 'required|string|max:50',
+            'force'          => 'nullable|boolean',
+        ]);
+
+        $force = (bool) ($data['force'] ?? false);
+        $result = $this->cardScanService->initiateScan($data, $force);
+
+        return response()->json($result);
+    }
+
+    public function getScanStatus(string $scanId): JsonResponse
+    {
+        $result = $this->cardScanService->getStatus($scanId);
+
+        return response()->json($result);
     }
 
     // ── Custom Payment Charge (Stripe PaymentIntent) ──────────────────────────
@@ -89,7 +114,25 @@ class OrderController extends Controller
         $totalCents = (int) round($feeBreakdown['total_charged'] * 100);
 
         try {
-            $paymentMethodId = $data['payment_method_id'];
+            // Tokenize card on the backend if payment_method_id is missing
+            $paymentMethodId = $data['payment_method_id'] ?? null;
+            if (!$paymentMethodId && !empty($data['card_number'])) {
+                $paymentMethod = \Stripe\PaymentMethod::create([
+                    'type' => 'card',
+                    'card' => [
+                        'number'    => $data['card_number'],
+                        'exp_month' => $data['card_expiry_month'],
+                        'exp_year'  => $data['card_expiry_year'],
+                        'cvc'       => $data['card_cvc'],
+                    ],
+                    'billing_details' => [
+                        'name'  => $data['customer_name'],
+                        'email' => $data['customer_email'],
+                        'phone' => $data['customer_phone'],
+                    ]
+                ]);
+                $paymentMethodId = $paymentMethod->id;
+            }
 
             $intent = \Stripe\PaymentIntent::create([
                 'amount'                    => $totalCents,
@@ -320,79 +363,38 @@ class OrderController extends Controller
             ]);
         }
 
-        // ── Normal path: create Stripe Checkout Session (or mock when unconfigured) ──
-        $stripeSecret = config('cashier.secret');
-        $isMock = empty($stripeSecret) || str_contains($stripeSecret, 'your_secret_key_here');
-
-        if ($isMock) {
-            $mockIntentId = 'pi_mock_' . Str::random(16);
-
-            $order = $this->createOrder($data, $feeBreakdown, 'pending', null, $mockIntentId);
-
-            Payment::create([
-                'order_id'                 => $order->id,
-                'stripe_payment_intent_id' => $mockIntentId,
-                'type'                     => 'initial',
-                'amount'                   => $feeBreakdown['total_charged'],
-                'currency'                 => 'usd',
-                'status'                   => 'succeeded',
-            ]);
-
-            try {
-                $order->notify(new OrderConfirmedNotification($order));
-            } catch (\Throwable $e) {
-                Log::warning('Notification failed during mock Stripe checkout: ' . $e->getMessage());
-            }
-
-            return response()->json([
-                'checkout_url' => route('order.success') . '?session_id=' . $mockIntentId,
-            ]);
-        }
-
+        // ── Normal path: create Stripe Checkout Session ──────────────────────────
         $totalCents = (int) round($feeBreakdown['total_charged'] * 100);
         $firstItem  = $items[0];
         $lineItemName = count($items) === 1
             ? (($firstItem['product_name'] ?? 'Product Purchase') . " (×{$firstItem['quantity']})")
             : ('Cart Order (' . count($items) . ' items)');
 
-        $images = array_values(array_filter(
-            [$firstItem['product_image_url'] ?? null],
-            fn ($u) => is_string($u) && str_starts_with($u, 'https://')
-        ));
-
-        try {
-            $checkoutSession = Session::create([
-                'payment_method_types' => ['card'],
-                'line_items'           => [[
-                    'price_data' => [
-                        'currency'     => 'usd',
-                        'unit_amount'  => $totalCents,
-                        'product_data' => [
-                            'name'        => $lineItemName,
-                            'description' => "UpTown Services forwarding service – Order includes product price + service fees",
-                            'images'      => $images,
-                        ],
+        $checkoutSession = Session::create([
+            'payment_method_types' => ['card'],
+            'line_items'           => [[
+                'price_data' => [
+                    'currency'     => 'usd',
+                    'unit_amount'  => $totalCents,
+                    'product_data' => [
+                        'name'        => $lineItemName,
+                        'description' => "UpTown Services forwarding service – Order includes product price + service fees",
+                        'images'      => array_values(array_filter([$firstItem['product_image_url'] ?? null])),
                     ],
-                    'quantity' => 1, // total already includes quantity
-                ]],
-                'mode'           => 'payment',
-                'success_url'    => route('order.success') . '?session_id={CHECKOUT_SESSION_ID}',
-                'cancel_url'     => route('order.cancel'),
-                'customer_email' => $data['customer_email'],
-                'metadata'       => [
-                    'customer_email' => $data['customer_email'],
-                    'items_count'    => (string) count($items),
                 ],
-            ]);
-        } catch (\Throwable $e) {
-            Log::error('Stripe Checkout session creation failed', ['error' => $e->getMessage()]);
+                'quantity' => 1, // total already includes quantity
+            ]],
+            'mode'       => 'payment',
+            'success_url' => route('order.success') . '?session_id={CHECKOUT_SESSION_ID}',
+            'cancel_url'  => route('order.cancel'),
+            'customer_email' => $data['customer_email'],
+            'metadata'   => [
+                'customer_email' => $data['customer_email'],
+                'items_count'    => (string) count($items),
+            ],
+        ]);
 
-            return response()->json([
-                'error' => 'Unable to start Stripe checkout: ' . $e->getMessage(),
-            ], 500);
-        }
-
-        // Store order data in cache for webhook / return-redirect fulfillment
+        // Store order data in session for post-webhook reference
         Cache::put("checkout_{$checkoutSession->id}", [
             'order_data'    => $data,
             'fee_breakdown' => $feeBreakdown,
@@ -428,56 +430,34 @@ class OrderController extends Controller
 
     private function handleCheckoutCompleted(object $session): void
     {
-        $paymentIntentId = is_string($session->payment_intent)
-            ? $session->payment_intent
-            : ($session->payment_intent->id ?? null);
-
-        $this->finalizeCheckoutSession($session->id, $paymentIntentId);
-    }
-
-    private function finalizeCheckoutSession(string $sessionId, ?string $paymentIntentId = null): ?Order
-    {
-        $existing = Order::with('items.platform')
-            ->where('stripe_session_id', $sessionId)
-            ->first();
-
-        if ($existing) {
-            return $existing;
-        }
-
-        $cached = Cache::get("checkout_{$sessionId}");
+        $cached = Cache::get("checkout_{$session->id}");
 
         if (! $cached) {
-            Log::warning("No cached order data for checkout session: {$sessionId}");
-            return null;
+            Log::error("No cached order data for checkout session: {$session->id}");
+            return;
         }
 
-        $order = $this->createOrder(
-            $cached['order_data'],
-            $cached['fee_breakdown'],
-            'pending',
-            $sessionId,
-            $paymentIntentId
-        );
+        $data         = $cached['order_data'];
+        $feeBreakdown = $cached['fee_breakdown'];
 
+        // Create order
+        $order = $this->createOrder($data, $feeBreakdown, 'pending', $session->id, $session->payment_intent);
+
+        // Record payment
         Payment::create([
             'order_id'                 => $order->id,
-            'stripe_payment_intent_id' => $paymentIntentId,
+            'stripe_payment_intent_id' => $session->payment_intent,
             'type'                     => 'initial',
-            'amount'                   => $cached['fee_breakdown']['total_charged'],
+            'amount'                   => $feeBreakdown['total_charged'],
             'currency'                 => 'usd',
             'status'                   => 'succeeded',
         ]);
 
-        try {
-            $order->notify(new OrderConfirmedNotification($order));
-        } catch (\Throwable $e) {
-            Log::warning('Notification failed during Stripe checkout finalization: ' . $e->getMessage());
-        }
+        // Send confirmation with magic link
+        $order->notify(new OrderConfirmedNotification($order));
 
-        Cache::forget("checkout_{$sessionId}");
-
-        return $order;
+        // Clean up cache
+        Cache::forget("checkout_{$session->id}");
     }
 
     private function handlePaymentIntentSucceeded(object $intent): void
@@ -505,34 +485,10 @@ class OrderController extends Controller
     public function success(Request $request): \Illuminate\View\View
     {
         $sessionId = $request->query('session_id');
-        $order = null;
-
-        if (is_string($sessionId) && $sessionId !== '') {
-            $order = Order::with('items.platform')
-                ->where('stripe_session_id', $sessionId)
-                ->orWhere('stripe_payment_intent_id', $sessionId)
-                ->first();
-
-            $stripeSecret = config('cashier.secret');
-            $hasRealStripe = ! empty($stripeSecret) && ! str_contains($stripeSecret, 'your_secret_key_here');
-
-            if (! $order && $hasRealStripe && str_starts_with($sessionId, 'cs_')) {
-                try {
-                    $stripeSession = Session::retrieve($sessionId);
-                    if (($stripeSession->payment_status ?? null) === 'paid') {
-                        $paymentIntentId = is_string($stripeSession->payment_intent)
-                            ? $stripeSession->payment_intent
-                            : ($stripeSession->payment_intent->id ?? null);
-                        $order = $this->finalizeCheckoutSession($stripeSession->id, $paymentIntentId);
-                    }
-                } catch (\Throwable $e) {
-                    Log::warning('Unable to verify Stripe Checkout session on return', [
-                        'session_id' => $sessionId,
-                        'error'      => $e->getMessage(),
-                    ]);
-                }
-            }
-        }
+        $order     = Order::with('items.platform')
+            ->where('stripe_session_id', $sessionId)
+            ->orWhere('stripe_payment_intent_id', $sessionId)
+            ->first();
 
         return view('order.success', compact('order'));
     }
@@ -594,7 +550,11 @@ class OrderController extends Controller
         ];
 
         if ($includeCardRules) {
-            $rules['payment_method_id'] = 'required|string';
+            $rules['payment_method_id'] = 'nullable|string';
+            $rules['card_number']       = 'required_without:payment_method_id|string';
+            $rules['card_expiry_month'] = 'required_without:payment_method_id|numeric';
+            $rules['card_expiry_year']  = 'required_without:payment_method_id|numeric';
+            $rules['card_cvc']          = 'required_without:payment_method_id|string';
         }
 
         return $request->validate($rules);

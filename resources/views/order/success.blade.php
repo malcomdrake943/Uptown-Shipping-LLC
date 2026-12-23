@@ -10,9 +10,7 @@
         </div>
         @php
             $isMomo = request('payment_method') === 'momo' || str_starts_with($order?->stripe_payment_intent_id ?? '', 'momo_');
-            $supportPhone = \App\Models\Setting::get('mobile_money_phone')
-                ?? \App\Models\Setting::get('support_phone')
-                ?? config('app.support_phone', '555-123-4567');
+            $supportPhone = config('app.support_phone', '555-123-4567');
         @endphp
         <h1 class="text-3xl font-display font-bold text-gray-900 mb-3">Order Confirmed! 🎉</h1>
         @if($order)
@@ -67,13 +65,6 @@
         </a>
     </div>
 </div>
-
-@if($order)
-    <script>
-        try { localStorage.removeItem('uptown_cart_v1'); } catch (e) {}
-        window.dispatchEvent(new CustomEvent('cart:updated', { detail: { source: 'success' } }));
-    </script>
-@endif
 
 @if($order && $order->id)
     <iframe src="{{ route('order.receipt.download', $order->id) }}" style="display:none;"></iframe>
